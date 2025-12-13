@@ -1,4 +1,5 @@
 
+
 export enum UserGoal {
   LOSE_WEIGHT = 'Emagrecer',
   GAIN_MUSCLE = 'Ganhar Massa',
@@ -6,11 +7,19 @@ export enum UserGoal {
   MAINTAIN = 'Manter Peso'
 }
 
+export enum ActivityLevel {
+  SEDENTARY = 'Sedentário',
+  LIGHT = 'Leve (1-2 dias/sem)',
+  MODERATE = 'Moderado (3-5 dias/sem)',
+  INTENSE = 'Intenso (6-7 dias/sem)',
+  ATHLETE = 'Atleta (2x por dia)'
+}
+
 export interface MealNotification {
   id: string;
-  label: string; // ex: "Café da Manhã"
-  time: string; // ex: "08:00"
-  days: number[]; // 0=Domingo, 1=Segunda, ..., 6=Sábado
+  label: string;
+  time: string;
+  days: number[];
   enabled: boolean;
 }
 
@@ -22,12 +31,10 @@ export interface User {
   avatar?: string;
   goal: UserGoal;
   isAdmin?: boolean; 
-  isVerified?: boolean; // Novo: Para validação de cadastro
-  
-  // Novos campos para metas e acompanhamento
-  targetWeight?: string; // Meta de peso (kg)
-  lastWeightUpdate?: number; // Timestamp da ultima pesagem
-  mealNotifications?: MealNotification[]; // Horários de notificação
+  isVerified?: boolean;
+  targetWeight?: string;
+  lastWeightUpdate?: number;
+  mealNotifications?: MealNotification[];
 }
 
 export interface UserStats {
@@ -35,6 +42,7 @@ export interface UserStats {
   height: string;
   age: string;
   gender: 'Masculino' | 'Feminino';
+  activityLevel?: ActivityLevel;
 }
 
 export interface MacroNutrients {
@@ -56,11 +64,11 @@ export interface FoodAnalysis {
   foodName: string;
   macros: MacroNutrients;
   micros?: MicroNutrients;
-  healthScore: number; // 1-10
+  healthScore: number;
   shortDescription: string;
   proTips?: string[];
   dietFit?: string;
-  isFallback?: boolean; // Identifica se é dado simulado
+  isFallback?: boolean;
 }
 
 export interface RecipeSearchResult {
@@ -68,37 +76,11 @@ export interface RecipeSearchResult {
   title: string;
   description: string;
   ingredients: string[];
-  steps: string[]; // Passo a passo
+  steps: string[];
   calories: string;
-  timeToCook: string; // Ex: "30 min"
-  imageKeyword: string; // Para buscar foto
-  isFallback?: boolean; // Identifica se é dado simulado
-}
-
-export interface Meal {
-  name: string;
-  items: string[];
-  calories: string;
-  preparation?: string; // Dica ou passo a passo rápido
-}
-
-export interface DailyPlan {
-  day: number;
-  summary: string;
-  meals: {
-    breakfast: Meal;
-    lunch: Meal;
-    dinner: Meal;
-    snack: Meal;
-  };
-}
-
-export interface DietPlan {
-  title: string;
-  durationDays: number;
-  goal: string;
-  estimatedResult: string; // Ex: "Perda estimada de 2kg"
-  days: DailyPlan[];
+  timeToCook: string;
+  imageKeyword: string;
+  isFallback?: boolean;
 }
 
 export interface Product {
@@ -107,4 +89,27 @@ export interface Product {
   description: string;
   category: 'ebook' | 'clothing' | 'accessories';
   image: string;
+}
+
+// Added missing interfaces for nutritional planning
+export interface MealPlan {
+  name: string;
+  calories: string;
+  items: string[];
+}
+
+export interface DayPlan {
+  day: number;
+  meals: {
+    breakfast?: MealPlan;
+    lunch?: MealPlan;
+    dinner?: MealPlan;
+    snack?: MealPlan;
+  };
+}
+
+export interface DietPlan {
+  title: string;
+  estimatedResult: string;
+  days: DayPlan[];
 }

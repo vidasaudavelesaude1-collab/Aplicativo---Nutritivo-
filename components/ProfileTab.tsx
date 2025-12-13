@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { User, UserGoal, UserStats, FoodAnalysis, MealNotification, RecipeSearchResult } from '../types';
+import React, { useState, useMemo } from 'react';
+import { User, UserGoal, UserStats, FoodAnalysis, RecipeSearchResult, ActivityLevel } from '../types';
 import { FoodAnalysisResult } from './FoodAnalysisResult';
 
 interface ProfileTabProps {
@@ -16,7 +16,6 @@ interface ProfileTabProps {
   onSelectRecipe: (recipe: RecipeSearchResult) => void;
   onDeleteRecipe: (id: string) => void;
   onShareRecipe: (recipe: RecipeSearchResult) => void;
-  onNavigateToStore: () => void; // Prop para navegação
 }
 
 export const ProfileTab: React.FC<ProfileTabProps> = ({
@@ -33,294 +32,325 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   onSelectRecipe,
   onDeleteRecipe,
   onShareRecipe,
-  onNavigateToStore
 }) => {
-  // State to manage the currently selected favorite for detailed view
   const [viewingFavorite, setViewingFavorite] = useState<FoodAnalysis | null>(null);
 
   const handleStatChange = (field: keyof UserStats, value: string) => {
-      setUserStats({ ...userStats, [field]: value });
-      
-      // Se for peso, atualiza também o objeto user principal para persistencia
-      if (field === 'weight') {
-          // Nota: Em um app real, salvaríamos height/age/gender no DB também
-          onUpdateUser({ ...user, lastWeightUpdate: Date.now() }); 
-      }
+    setUserStats({ ...userStats, [field]: value });
+    if (field === 'weight') {
+      onUpdateUser({ ...user, lastWeightUpdate: Date.now() });
+    }
   };
 
   const handleGoalChange = (newGoal: UserGoal) => {
-      onUpdateUser({ ...user, goal: newGoal });
+    onUpdateUser({ ...user, goal: newGoal });
   };
 
-  const handleNotificationChange = (notifId: string, field: keyof MealNotification, value: any) => {
-    if(!user.mealNotifications) return;
-    const newNotifs = user.mealNotifications.map(n => 
-        n.id === notifId ? { ...n, [field]: value } : n
-    );
-    onUpdateUser({ ...user, mealNotifications: newNotifs });
+  // --- LÓGICA DA CALCULADORA NUTRICIONAL ---
+  const nutritionResults = useMemo(() => {
+    const { weight, height, age, gender, activityLevel } = userStats;
+    const w = parseFloat(weight);
+    const h = parseFloat(height);
+    const a = parseFloat(age);
+
+    if (isNaN(w) || isNaN(h) || isNaN(a) || w <= 0 || h <= 0 || a <= 0) return null;
+
+    // BMR Mifflin-St Jeor (Padrão Ouro em Nutrição)
+    let bmr = (10 * w) + (6.25 * h) - (5 * a);
+    bmr = gender === 'Masculino' ? bmr + 5 : bmr - 161;
+
+    // Fator de Atividade
+    const activityFactors: Record<string, number> = {
+      [ActivityLevel.SEDENTARY]: 1.2,
+      [ActivityLevel.LIGHT]: 1.375,
+      [ActivityLevel.MODERATE]: 1.55,
+      [ActivityLevel.INTENSE]: 1.725,
+      [ActivityLevel.ATHLETE]: 1.9
+    };
+    const factor = activityLevel ? activityFactors[activityLevel] : 1.2;
+    const tdee = bmr * factor;
+
+    // Ajuste Fino por Objetivo
+    let targetCalories = tdee;
+    if (user.goal === UserGoal.LOSE_WEIGHT) targetCalories -= 500;
+    if (user.goal === UserGoal.GAIN_MUSCLE) targetCalories += 300;
+    if (user.goal === UserGoal.GAIN_WEIGHT) targetCalories += 500;
+
+    // Distribuição Ótima de Macros
+    // Proteína: 1.8g a 2.2g por kg dependendo do foco
+    const proteinG = (user.goal === UserGoal.GAIN_MUSCLE || user.goal === UserGoal.LOSE_WEIGHT) ? w * 2.0 : w * 1.6;
+    // Gordura: 0.8g a 1g por kg (Essencial para hormônios)
+    const fatG = w * 0.9;
+    // Carboidratos: O restante das calorias
+    const carbsG = (targetCalories - (proteinG * 4) - (fatG * 9)) / 4;
+
+    return {
+      bmr: Math.round(bmr),
+      tdee: Math.round(tdee),
+      target: Math.round(targetCalories),
+      macros: {
+        p: Math.round(proteinG),
+        c: Math.round(carbsG),
+        f: Math.round(fatG)
+      }
+    };
+  }, [userStats, user.goal]);
+
+  const getGoalTips = () => {
+    switch (user.goal) {
+      case UserGoal.LOSE_WEIGHT:
+        return [
+          "Priorize o consumo de fibras (folhas e legumes) antes do prato principal.",
+          "Beber 3L de água por dia ajuda na termogênese e saciedade.",
+          "Mantenha o sono em dia para controlar os hormônios da fome (Grelina).",
+          "Evite calorias líquidas; prefira comer a fruta ao invés do suco."
+        ];
+      case UserGoal.GAIN_MUSCLE:
+        return [
+          "Distribua suas proteínas em pelo menos 4 a 5 refeições ao dia.",
+          "O carboidrato é seu melhor amigo para o treino render de verdade.",
+          "Consistência no treino de força é a chave para o anabolismo.",
+          "Considere suplementar Creatina, é o suplemento mais estudado e eficaz."
+        ];
+      case UserGoal.GAIN_WEIGHT:
+        return [
+          "Aposte em alimentos densos: azeite, oleaginosas, pasta de amendoim.",
+          "Faça refeições líquidas completas se o apetite for baixo.",
+          "Tente não pular nenhuma refeição, o superávit precisa ser constante.",
+          "Adicione farelo de aveia em iogurtes e frutas para mais calorias limpas."
+        ];
+      case UserGoal.MAINTAIN:
+        return [
+          "Equilibre a regra 80/20: 80% natural, 20% flexível.",
+          "Continue monitorando seu peso uma vez por semana.",
+          "Foque na qualidade dos micronutrientes para longevidade.",
+          "Mantenha-se ativo mesmo nos dias de descanso (passos diários)."
+        ];
+      default:
+        return ["Saúde em primeiro lugar: coma limpo e treine sempre."];
+    }
   };
 
   return (
-    <div className="w-full max-w-lg mx-auto pb-24 px-4 pt-4 animate-fade-in">
-        
-        {/* 1. Header with Avatar */}
-        <div className="flex flex-col items-center mb-8">
-            <div className="relative group cursor-pointer mb-4" onClick={() => fileInputRef.current?.click()}>
-                <div className="w-24 h-24 bg-slate-200 rounded-full flex items-center justify-center text-slate-400 overflow-hidden border-4 border-white shadow-lg">
-                    {user.avatar ? (
-                    <img src={user.avatar} alt="Avatar" className="w-full h-full object-cover" />
-                    ) : (
-                    <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
-                    )}
-                </div>
-                <div className="absolute bottom-0 right-0 bg-emerald-500 text-white p-2 rounded-full border-2 border-white shadow-sm">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
-                </div>
-                <input type="file" ref={fileInputRef} onChange={handleProfilePicChange} accept="image/*" className="hidden" />
-            </div>
-            <h2 className="text-xl font-bold text-slate-800">{user.name}</h2>
-            <p className="text-slate-500 text-sm">{user.email}</p>
+    <div className="w-full max-w-lg mx-auto pb-24 px-4 pt-4 animate-fade-in space-y-8">
+      
+      {/* 1. Perfil Header */}
+      <div className="flex flex-col items-center py-2">
+        <div className="relative group cursor-pointer mb-4" onClick={() => fileInputRef.current?.click()}>
+          <div className="w-24 h-24 bg-slate-200 rounded-full flex items-center justify-center text-slate-400 overflow-hidden border-4 border-white shadow-xl ring-2 ring-emerald-500/20">
+            {user.avatar ? (
+              <img src={user.avatar} alt="Avatar" className="w-full h-full object-cover" />
+            ) : (
+              <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+            )}
+          </div>
+          <div className="absolute bottom-0 right-0 bg-emerald-500 text-white p-2 rounded-full border-2 border-white shadow-sm">
+            <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
+          </div>
+          <input type="file" ref={fileInputRef} onChange={handleProfilePicChange} accept="image/*" className="hidden" />
+        </div>
+        <h2 className="text-2xl font-black text-slate-800 tracking-tight">{user.name}</h2>
+        <p className="text-slate-400 text-sm font-medium">{user.email}</p>
+      </div>
+
+      {/* 2. ENTRADA DE DADOS */}
+      <div className="bg-white rounded-[2.5rem] shadow-sm border border-slate-100 p-8">
+        <h3 className="font-extrabold text-slate-800 mb-6 flex items-center text-lg">
+          <span className="w-10 h-10 rounded-2xl bg-emerald-100 flex items-center justify-center text-emerald-600 mr-3 shadow-inner">📊</span>
+          Seus Dados Biométricos
+        </h3>
+
+        <div className="grid grid-cols-2 gap-5 mb-6">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">Peso (kg)</label>
+            <input
+              type="number"
+              value={userStats.weight}
+              onChange={(e) => handleStatChange('weight', e.target.value)}
+              className="w-full bg-slate-50 border border-slate-100 rounded-2xl px-5 py-4 font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:bg-white outline-none transition-all"
+              placeholder="Ex: 75"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="block text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">Altura (cm)</label>
+            <input
+              type="number"
+              value={userStats.height}
+              onChange={(e) => handleStatChange('height', e.target.value)}
+              className="w-full bg-slate-50 border border-slate-100 rounded-2xl px-5 py-4 font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:bg-white outline-none transition-all"
+              placeholder="Ex: 175"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="block text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">Idade</label>
+            <input
+              type="number"
+              value={userStats.age}
+              onChange={(e) => handleStatChange('age', e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-5 py-4 font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:bg-white outline-none transition-all"
+              placeholder="Ex: 28"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="block text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">Sexo</label>
+            <select
+              value={userStats.gender}
+              onChange={(e) => handleStatChange('gender', e.target.value as any)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-5 py-4 font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:bg-white outline-none appearance-none"
+            >
+              <option value="Feminino">Feminino</option>
+              <option value="Masculino">Masculino</option>
+            </select>
+          </div>
         </div>
 
-        {/* 2. Personal Data & Goals */}
-        <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-6 mb-6">
-            <h3 className="font-bold text-slate-800 mb-4 flex items-center">
-                <span className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 mr-2 text-sm">👤</span>
-                Dados Pessoais & Meta
-            </h3>
-
-            {/* Goal Selector */}
-            <div className="mb-6">
-                <label className="block text-xs font-bold text-slate-400 uppercase mb-2">Objetivo Atual</label>
-                <div className="grid grid-cols-2 gap-2">
-                {Object.values(UserGoal).map((g) => (
-                    <button
-                    key={g}
-                    onClick={() => handleGoalChange(g)}
-                    className={`p-2 rounded-xl text-xs font-bold transition-all ${user.goal === g ? 'bg-emerald-500 text-white shadow-md' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'}`}
-                    >
-                    {g}
-                    </button>
-                ))}
-                </div>
-            </div>
-
-            {/* Stats Inputs */}
-            <div className="grid grid-cols-2 gap-4">
-                <div>
-                    <label className="block text-xs font-bold text-slate-500 mb-1">Peso (kg)</label>
-                    <input 
-                        type="number" 
-                        value={userStats.weight}
-                        onChange={(e) => handleStatChange('weight', e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-center font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none"
-                        placeholder="00"
-                    />
-                </div>
-                <div>
-                    <label className="block text-xs font-bold text-slate-500 mb-1">Altura (cm)</label>
-                    <input 
-                        type="number" 
-                        value={userStats.height}
-                        onChange={(e) => handleStatChange('height', e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-center font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none"
-                        placeholder="000"
-                    />
-                </div>
-                <div>
-                    <label className="block text-xs font-bold text-slate-500 mb-1">Idade</label>
-                    <input 
-                        type="number" 
-                        value={userStats.age}
-                        onChange={(e) => handleStatChange('age', e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-center font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none"
-                        placeholder="00"
-                    />
-                </div>
-                <div>
-                    <label className="block text-xs font-bold text-slate-500 mb-1">Sexo</label>
-                    <select 
-                        value={userStats.gender}
-                        onChange={(e) => handleStatChange('gender', e.target.value as any)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-center font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none appearance-none"
-                    >
-                        <option value="Feminino">Fem</option>
-                        <option value="Masculino">Masc</option>
-                    </select>
-                </div>
-            </div>
-        </div>
-
-        {/* 3. Notifications */}
-        <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-6 mb-6">
-            <h3 className="font-bold text-slate-800 mb-4 flex items-center">
-                <span className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-orange-600 mr-2 text-sm">⏰</span>
-                Horários
-            </h3>
-            <div className="space-y-4">
-              {user.mealNotifications?.map(notif => (
-                  <div key={notif.id} className="flex items-center justify-between border-b border-slate-50 pb-2 last:border-0 last:pb-0">
-                      <p className="font-bold text-slate-600 text-xs">{notif.label}</p>
-                      <div className="flex items-center space-x-2">
-                             <input 
-                                type="time" 
-                                className="text-xs bg-slate-50 border border-slate-200 rounded px-2 py-1 text-slate-600 outline-none"
-                                value={notif.time}
-                                onChange={(e) => handleNotificationChange(notif.id, 'time', e.target.value)}
-                             />
-                             <label className="relative inline-flex items-center cursor-pointer">
-                                <input 
-                                    type="checkbox" 
-                                    className="sr-only peer"
-                                    checked={notif.enabled}
-                                    onChange={(e) => handleNotificationChange(notif.id, 'enabled', e.target.checked)}
-                                />
-                                <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
-                             </label>
-                      </div>
-                  </div>
+        <div className="mb-6 space-y-1">
+           <label className="block text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">Nível de Atividade</label>
+           <select
+              value={userStats.activityLevel || ActivityLevel.SEDENTARY}
+              onChange={(e) => handleStatChange('activityLevel', e.target.value as any)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-5 py-4 font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 focus:bg-white outline-none appearance-none"
+            >
+              {Object.values(ActivityLevel).map(lvl => (
+                <option key={lvl} value={lvl}>{lvl}</option>
               ))}
-            </div>
+            </select>
         </div>
 
-        {/* 4. Saved Favorites (Meals) */}
-        <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-6 mb-8">
-             <h3 className="font-bold text-slate-800 mb-4 flex items-center justify-between">
-                <span className="flex items-center">
-                    <span className="w-8 h-8 rounded-full bg-red-100 flex items-center justify-center text-red-600 mr-2 text-sm">❤️</span>
-                    Favoritos (Análises)
-                </span>
-                <span className="text-xs bg-slate-100 px-2 py-1 rounded-full text-slate-500">{favorites.length}</span>
-            </h3>
-
-            {favorites.length === 0 ? (
-                <div className="text-center py-6 text-slate-400 text-sm">
-                    Nenhuma refeição salva ainda.<br/>Use a câmera para analisar e salvar.
-                </div>
-            ) : (
-                <div className="space-y-3">
-                    {favorites.map((fav) => (
-                        <div 
-                            key={fav.id} 
-                            onClick={() => setViewingFavorite(fav)}
-                            className="flex items-center justify-between bg-slate-50 p-3 rounded-xl cursor-pointer hover:bg-slate-100 hover:scale-[1.01] transition-all group"
-                        >
-                            <div className="flex items-center">
-                                <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-xl shadow-sm mr-3 group-hover:shadow-md transition-shadow">
-                                    🍽️
-                                </div>
-                                <div>
-                                    <p className="font-bold text-slate-800 text-sm capitalize">{fav.foodName}</p>
-                                    <p className="text-xs text-slate-500">{fav.macros.calories} kcal</p>
-                                </div>
-                            </div>
-                            <div className="text-right">
-                                <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${fav.healthScore >= 7 ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'}`}>
-                                    Score {fav.healthScore}
-                                </span>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            )}
+        <div className="space-y-3">
+          <label className="block text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">Objetivo</label>
+          <div className="grid grid-cols-2 gap-3">
+            {Object.values(UserGoal).map((g) => (
+              <button
+                key={g}
+                onClick={() => handleGoalChange(g)}
+                className={`p-4 rounded-2xl text-xs font-black transition-all border-2 ${user.goal === g ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg shadow-emerald-100 scale-[1.02]' : 'bg-white text-slate-500 border-slate-100 hover:border-emerald-200'}`}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
         </div>
+      </div>
 
-        {/* 5. SAVED RECIPES BOOK */}
-        <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-6 mb-8">
-             <h3 className="font-bold text-slate-800 mb-4 flex items-center justify-between">
-                <span className="flex items-center">
-                    <span className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center text-amber-600 mr-2 text-sm">📖</span>
-                    Livro de Receitas
-                </span>
-                <span className="text-xs bg-slate-100 px-2 py-1 rounded-full text-slate-500">{savedRecipes.length}</span>
-            </h3>
+      {/* 3. RESULTADOS (APARECEM ABAIXO DO FORMULÁRIO) */}
+      {nutritionResults ? (
+        <div className="space-y-6 animate-slide-up">
+          <div className="bg-slate-900 rounded-[3rem] p-8 text-white shadow-2xl relative overflow-hidden">
+             {/* Efeitos Visuais */}
+             <div className="absolute -top-10 -right-10 w-40 h-40 bg-emerald-500/20 rounded-full blur-[60px]"></div>
+             <div className="absolute -bottom-10 -left-10 w-40 h-40 bg-blue-500/10 rounded-full blur-[60px]"></div>
+             
+             <div className="relative z-10">
+                <div className="flex justify-between items-end mb-8">
+                   <div>
+                      <h3 className="text-emerald-400 font-black text-[10px] uppercase tracking-widest mb-2 flex items-center">
+                        <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full mr-2 animate-pulse"></span>
+                        Sua Meta Diária de Calorias
+                      </h3>
+                      <p className="text-5xl font-black tracking-tighter">
+                        {nutritionResults.target} 
+                        <span className="text-lg font-medium text-slate-500 ml-2">kcal</span>
+                      </p>
+                   </div>
+                   <div className="text-right pb-1">
+                      <span className="block text-[9px] text-slate-400 font-black uppercase tracking-widest">Base Metabólica</span>
+                      <span className="text-sm font-bold text-slate-300">{nutritionResults.bmr} kcal</span>
+                   </div>
+                </div>
 
-            {savedRecipes.length === 0 ? (
-                <div className="text-center py-6 text-slate-400 text-sm">
-                    Nenhuma receita salva.<br/>Busque receitas e salve as melhores.
+                {/* Macros Grid */}
+                <div className="grid grid-cols-3 gap-3 mb-8">
+                   <div className="bg-white/5 backdrop-blur-md rounded-3xl p-4 border border-white/10 flex flex-col items-center">
+                      <div className="w-8 h-8 rounded-full bg-blue-500/20 flex items-center justify-center mb-2">
+                        <div className="w-2 h-2 bg-blue-400 rounded-full"></div>
+                      </div>
+                      <span className="text-[9px] font-black text-blue-400 uppercase tracking-tighter mb-1">Proteínas</span>
+                      <span className="text-2xl font-black">{nutritionResults.macros.p}g</span>
+                   </div>
+                   <div className="bg-white/5 backdrop-blur-md rounded-3xl p-4 border border-white/10 flex flex-col items-center">
+                      <div className="w-8 h-8 rounded-full bg-orange-500/20 flex items-center justify-center mb-2">
+                        <div className="w-2 h-2 bg-orange-400 rounded-full"></div>
+                      </div>
+                      <span className="text-[9px] font-black text-orange-400 uppercase tracking-tighter mb-1">Carbos</span>
+                      <span className="text-2xl font-black">{nutritionResults.macros.c}g</span>
+                   </div>
+                   <div className="bg-white/5 backdrop-blur-md rounded-3xl p-4 border border-white/10 flex flex-col items-center">
+                      <div className="w-8 h-8 rounded-full bg-emerald-500/20 flex items-center justify-center mb-2">
+                        <div className="w-2 h-2 bg-emerald-400 rounded-full"></div>
+                      </div>
+                      <span className="text-[9px] font-black text-emerald-400 uppercase tracking-tighter mb-1">Gorduras</span>
+                      <span className="text-2xl font-black">{nutritionResults.macros.f}g</span>
+                   </div>
                 </div>
-            ) : (
-                <div className="space-y-3">
-                    {savedRecipes.map((recipe) => (
-                        <div 
-                            key={recipe.id} 
-                            onClick={() => { 
-                                onSelectRecipe(recipe); 
-                             }}
-                            className="flex items-center justify-between bg-slate-50 p-3 rounded-xl cursor-pointer hover:bg-slate-100 hover:scale-[1.01] transition-all group"
-                        >
-                            <div className="flex items-center overflow-hidden">
-                                <div className="w-10 h-10 bg-white rounded-lg flex items-center justify-center text-xl shadow-sm mr-3 shrink-0 overflow-hidden">
-                                    <img 
-                                      src={`https://image.pollinations.ai/prompt/${encodeURIComponent(recipe.imageKeyword)}%20food%20photography%204k?width=100&height=100&nologo=true`}
-                                      alt=""
-                                      className="w-full h-full object-cover"
-                                    />
-                                </div>
-                                <div className="min-w-0 pr-2">
-                                    <p className="font-bold text-slate-800 text-sm truncate">{recipe.title}</p>
-                                    <p className="text-xs text-slate-500">{recipe.calories} | {recipe.timeToCook}</p>
-                                </div>
-                            </div>
-                            <div className="flex items-center">
-                                <button
-                                    onClick={(e) => { e.stopPropagation(); onShareRecipe(recipe); }}
-                                    className="text-slate-400 hover:text-blue-500 p-2 mr-1"
-                                    title="Compartilhar Receita"
-                                >
-                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" /></svg>
-                                </button>
-                                <button 
-                                    onClick={(e) => { e.stopPropagation(); onDeleteRecipe(recipe.id); }}
-                                    className="text-slate-400 hover:text-red-500 p-2"
-                                    title="Remover Receita"
-                                >
-                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                                </button>
-                            </div>
-                        </div>
-                    ))}
+
+                {/* Estratégia de Dicas */}
+                <div className="bg-emerald-500/10 rounded-[2rem] p-6 border border-emerald-500/20">
+                   <h4 className="text-emerald-400 text-xs font-black uppercase tracking-widest mb-4 flex items-center">
+                      <svg className="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                        <path d="M11 3a1 1 0 10-2 0v1a1 1 0 102 0V3zM15.657 5.757a1 1 0 00-1.414-1.414l-.707.707a1 1 0 001.414 1.414l.707-.707zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zM5.05 6.464A1 1 0 106.464 5.05l-.707-.707a1 1 0 00-1.414 1.414l.707.707zM5 10a1 1 0 01-1 1H3a1 1 0 110-2h1a1 1 0 011 1zM8 16v-1a1 1 0 10-2 0v1a1 1 0 102 0zM13 16v-1a1 1 0 10-2 0v1a1 1 0 102 0zM14.95 15.05a1 1 0 001.414-1.414l-.707-.707a1 1 0 00-1.414 1.414l.707.707z" />
+                      </svg>
+                      Dicas do Nutricionista IA
+                   </h4>
+                   <ul className="space-y-3">
+                      {getGoalTips().map((tip, i) => (
+                        <li key={i} className="text-[13px] text-slate-300 flex items-start leading-relaxed">
+                           <span className="text-emerald-500 mr-3 mt-1 shrink-0">
+                             <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" /></svg>
+                           </span> 
+                           {tip}
+                        </li>
+                      ))}
+                   </ul>
                 </div>
-            )}
+             </div>
+          </div>
         </div>
+      ) : (
+        <div className="bg-amber-50 border border-amber-100 rounded-[2rem] p-8 text-center animate-pulse">
+           <div className="w-12 h-12 bg-amber-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <span className="text-2xl">⏳</span>
+           </div>
+           <p className="text-amber-700 font-black text-sm uppercase tracking-widest mb-1">Pronto para Calcular</p>
+           <p className="text-amber-600/70 text-xs font-medium">Preencha seu peso, altura e idade para que a IA gere sua meta nutricional completa e gratuita agora mesmo!</p>
+        </div>
+      )}
 
-        <button 
+      {/* 4. Rodapé e Sair */}
+      <div className="pt-4 flex flex-col items-center space-y-4">
+          <button
             onClick={onLogout}
-            className="w-full py-3 border border-red-200 text-red-500 font-bold rounded-xl hover:bg-red-50 transition-colors"
-        >
-            Sair da Conta
-        </button>
+            className="text-slate-400 font-black hover:text-red-500 transition-colors text-[11px] uppercase tracking-[0.2em] py-2"
+          >
+            Sair da minha conta
+          </button>
+          <div className="text-[10px] text-slate-300 font-bold uppercase tracking-widest">
+            Vida Saudável é Saúde • 100% Gratuito
+          </div>
+      </div>
 
-        {/* MODAL PARA VISUALIZAR FAVORITO */}
-        {viewingFavorite && (
-            <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-                <div className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity" onClick={() => setViewingFavorite(null)}></div>
-                
-                <div className="relative bg-white w-full max-w-lg h-[85vh] sm:h-auto sm:max-h-[85vh] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-y-auto animate-slide-up flex flex-col">
-                    <div className="sticky top-0 z-10 flex justify-between items-center p-4 bg-white/95 backdrop-blur-md border-b border-slate-100">
-                        <h3 className="font-bold text-lg text-slate-800">Detalhes da Refeição</h3>
-                        <button onClick={() => setViewingFavorite(null)} className="p-2 bg-slate-100 rounded-full hover:bg-slate-200">
-                           <svg className="w-5 h-5 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
-                        </button>
-                    </div>
-
-                    <div className="p-4 overflow-y-auto custom-scrollbar">
-                        <FoodAnalysisResult 
-                            data={viewingFavorite}
-                            history={[]} // Histórico vazio pois estamos vendo um item específico
-                            onSelectHistoryItem={() => {}} // Noop
-                            onSave={onToggleFavorite}
-                            isSaved={true} // Sempre true pois vem dos favoritos
-                            userGoal={user.goal}
-                            onViewPlan={() => {
-                                onNavigateToStore();
-                                setViewingFavorite(null);
-                            }}
-                        />
-                    </div>
-                </div>
+      {/* Modal de Detalhes dos Favoritos */}
+      {viewingFavorite && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setViewingFavorite(null)}></div>
+          <div className="relative bg-white w-full max-w-lg h-[85vh] sm:h-auto sm:max-h-[85vh] rounded-t-[3rem] sm:rounded-[3rem] shadow-2xl overflow-hidden flex flex-col animate-slide-up">
+            <div className="p-6 overflow-y-auto custom-scrollbar">
+               <div className="flex justify-between items-center mb-6">
+                  <h3 className="font-black text-slate-800 text-lg">Detalhes Salvos</h3>
+                  <button onClick={() => setViewingFavorite(null)} className="p-2 bg-slate-100 rounded-full"><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg></button>
+               </div>
+              <FoodAnalysisResult
+                data={viewingFavorite}
+                history={[]}
+                onSelectHistoryItem={() => { }}
+                onSave={onToggleFavorite}
+                isSaved={true}
+                userGoal={user.goal}
+              />
             </div>
-        )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
